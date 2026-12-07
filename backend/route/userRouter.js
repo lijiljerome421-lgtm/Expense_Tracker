@@ -1,15 +1,17 @@
 import { Router } from 'express'
 import {
-  createUser,
-  getUsers,
-  getUserById,
-  updateUser,
-  deleteUser,
+  registerUser,
+  loginUser,
+  getMe,
+  logoutUser,
 } from '../controller/userController.js'
+import { protect } from '../middleware/authMiddleware.js'
 
 const router = Router()
 
-router.route('/').post(createUser).get(getUsers)
-router.route('/:id').get(getUserById).put(updateUser).delete(deleteUser)
+router.post('/register', registerUser)
+router.post('/login', loginUser)
+router.get('/me', protect, getMe)
+router.post('/logout', logoutUser)
 
 export default router

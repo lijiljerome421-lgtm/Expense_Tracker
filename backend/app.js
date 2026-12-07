@@ -1,34 +1,34 @@
 import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
-import expenseRouter from './route/expenseRouter.js'
+import cookieParser from 'cookie-parser'
 import userRouter from './route/userRouter.js'
-import taskRouter from './route/taskRouter.js'
-import { errorHandler } from './middleware/errorHandler.js'
+import expenseRouter from './route/expenseRouter.js'
+import aiRouter from './route/aiRouter.js'
 
 const app = express()
 
 app.use(helmet())
 app.use(
   cors({
-    origin: ['http://localhost:5173', 'http://localhost:3000'],
+    origin: [process.env.CLIENT_URL || 'http://localhost:5173', 'http://localhost:5174'],
+    credentials: true,
   })
 )
-app.use(express.json({ limit: '100kb' }))
+app.use(express.json())
+app.use(express.urlencoded({ extended: true }))
+app.use(cookieParser())
 
-app.get('/api/health', (req, res) => {
-  res.status(200).json({ success: true, status: 'Backend connected' })
-})
-
-app.use('/api/expenses', expenseRouter)
 app.use('/api/users', userRouter)
-app.use('/api/tasks', taskRouter)
+app.use('/api/expenses', expenseRouter)
+app.use('/api/ai', aiRouter)
 
-app.use((req, res, next) => {
-  res.status(404)
-  next(new Error(`Route not found: ${req.originalUrl}`))
+app.use((err, req, res, next) => {
+  console.error(err)
+  res.status(err.statusCode || 500).json({
+    success: false,
+    message: err.message || 'Internal Server Error',
+  })
 })
-
-app.use(errorHandler)
 
 export default app
