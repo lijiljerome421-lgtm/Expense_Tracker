@@ -1,28 +1,26 @@
-import 'dotenv/config'
-import mongoose from 'mongoose'
+import dns from 'node:dns'
+import dotenv from 'dotenv'
+import { connectDB } from './config/db.js'
 import app from './app.js'
 
-import dns from 'node:dns'
-dns.setServers(['8.8.8.8', '1.1.1.1'])
+dns.setServers(['1.1.1.1', '8.8.8.8'])
+dotenv.config()
 
 const PORT = process.env.PORT || 5000
-const MONGO_URI = process.env.MONGO_URI
 
 const startServer = async () => {
   try {
-    if (!MONGO_URI) {
-      throw new Error('MONGO_URI is missing in backend/.env')
+    await connectDB()
+    if (process.env.NODE_ENV !== 'test') {
+      app.listen(PORT, () => {
+        console.log(`Server running on port ${PORT}`)
+      })
     }
-
-    await mongoose.connect(MONGO_URI)
-    console.log('MongoDB Atlas connected')
-
-    app.listen(PORT, () => {
-      console.log(`Server running on http://localhost:${PORT}`)
-    })
   } catch (error) {
-    console.error('Server startup failed:', error.message)
-    process.exit(1)
+    console.error('Failed to start server:', error.message)
+    if (process.env.NODE_ENV !== 'test') {
+      process.exit(1)
+    }
   }
 }
 

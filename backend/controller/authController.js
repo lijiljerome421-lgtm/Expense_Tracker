@@ -1,7 +1,9 @@
 import jwt from 'jsonwebtoken'
 import User from '../model/User.js'
+import { auditLog } from '../config/logger.js'
 
-const getJwtSecret = () => process.env.JWT_SECRET || 'dev_fallback_secret_change_in_env'
+const getJwtSecret = () =>
+  process.env.JWT_SECRET || 'dev_fallback_secret_change_in_env'
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 const sendTokenCookie = (res, userId) => {
@@ -21,16 +23,32 @@ export const registerUser = async (req, res, next) => {
   try {
     const { name, email, password } = req.body
     if (!name || !email || !password) {
-      return res.status(400).json({ success: false, message: 'Name, email, and password are required' })
+      return res.status(400).json({
+        success: false,
+        message: 'Name, email, and password are required',
+      })
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase().trim() })
+    const normalizedEmail = email.toLowerCase().trim()
+    const existing = await User.findOne({ email: normalizedEmail })
     if (existing) {
-      return res.status(400).json({ success: false, message: 'Email is already registered' })
+      return res
+        .status(400)
+        .json({ success: false, message: 'Email is already registered' })
     }
 
-    const user = await User.create({ name, email, password })
+    const user = await User.create({
+      name: String(name).trim(),
+      email: normalizedEmail,
+      password,
+    })
     sendTokenCookie(res, user._id)
+
+    auditLog('auth.registered', {
+      message: 'New user account created',
+      userId: user._id.toString(),
+      email: user.email,
+    })
 
     res.status(201).json({
       success: true,
@@ -45,15 +63,31 @@ export const loginUser = async (req, res, next) => {
   try {
     const { email, password } = req.body
     if (!email || !password) {
-      return res.status(400).json({ success: false, message: 'Email and password are required' })
+      return res
+        .status(400)
+        .json({ success: false, message: 'Email and password are required' })
     }
 
-    const user = await User.findOne({ email: email.toLowerCase().trim() }).select('+password')
+    const normalizedEmail = email.toLowerCase().trim()
+    const user = await User.findOne({ email: normalizedEmail }).select('+password')
     if (!user || !(await user.matchPassword(password))) {
-      return res.status(401).json({ success: false, message: 'Invalid email or password' })
+      auditLog('auth.login_failed', {
+        message: 'Failed login attempt',
+        email: normalizedEmail,
+        ip: req.ip,
+      })
+      return res
+        .status(401)
+        .json({ success: false, message: 'Invalid email or password' })
     }
 
     sendTokenCookie(res, user._id)
+
+    auditLog('auth.login', {
+      message: 'User logged in',
+      userId: user._id.toString(),
+      email: user.email,
+    })
 
     res.status(200).json({
       success: true,
@@ -72,10 +106,19 @@ export const getMe = async (req, res) => {
 }
 
 export const logoutUser = async (req, res) => {
+  const userId = req.user?._id?.toString() || null
   res.clearCookie('token', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
   })
+
+  if (userId) {
+    auditLog('auth.logout', {
+      message: 'User logged out',
+      userId,
+    })
+  }
+
   res.status(200).json({ success: true, message: 'Logged out' })
 }
