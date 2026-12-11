@@ -3,6 +3,25 @@ import Expense from '../model/Expense.js'
 import cloudinary from '../config/cloudinary.js'
 import { auditLog } from '../config/logger.js'
 
+const normalizeLabel = (value = '') =>
+  String(value)
+    .replace(/^#/, '')
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+
+const sanitizeTagAgainstCategory = (rawTag = '', category = '') => {
+  const cleaned = String(rawTag || '').trim().replace(/^#+/, '').trim()
+  if (!cleaned) return ''
+  const tagKey = normalizeLabel(cleaned)
+  const catKey = normalizeLabel(category)
+  if (!tagKey || (catKey && tagKey === catKey)) return ''
+  return cleaned
+}
+
+const normalizeEntryType = (val) => (val === 'credit' ? 'credit' : 'expense')
+
 const getAiClient = () => {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY is missing in backend/.env')
@@ -22,6 +41,14 @@ const uploadBufferToCloudinary = (buffer) =>
     stream.end(buffer)
   })
 
+const withTimeout = (promise, ms = 45000, label = 'Request') =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms / 1000}s`)), ms)
+    ),
+  ])
+
 export const getExpenses = async (req, res, next) => {
   try {
     const expenses = await Expense.find({ createdBy: req.user._id }).sort({
@@ -36,8 +63,10 @@ export const getExpenses = async (req, res, next) => {
 
 export const createExpense = async (req, res, next) => {
   try {
-    const { amount, category, tag, note, date } = req.body
+    const { amount, category, tag, note, date, entryType } = req.body
     const numericAmount = Number(amount)
+    const resolvedEntryType = normalizeEntryType(entryType)
+    const isCredit = resolvedEntryType === 'credit'
 
     if (Number.isNaN(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({
@@ -45,7 +74,12 @@ export const createExpense = async (req, res, next) => {
         message: 'Valid amount greater than 0 is required',
       })
     }
-    if (!category || !String(category).trim()) {
+
+    const resolvedCategory = isCredit
+      ? 'Credit'
+      : String(category || '').trim()
+
+    if (!resolvedCategory) {
       return res.status(400).json({
         success: false,
         message: 'Category is required',
@@ -55,30 +89,36 @@ export const createExpense = async (req, res, next) => {
     let photoUrl = ''
     let photoPublicId = ''
 
-    if (req.file && req.file.buffer) {
+    if (!isCredit && req.file && req.file.buffer) {
       const uploaded = await uploadBufferToCloudinary(req.file.buffer)
       photoUrl = uploaded.secure_url
       photoPublicId = uploaded.public_id
     }
 
+    const cleanTag = isCredit
+      ? ''
+      : sanitizeTagAgainstCategory(tag, resolvedCategory)
+
     const expense = await Expense.create({
       amount: numericAmount,
-      category: String(category).trim(),
-      tag: String(tag || '').trim(),
+      category: resolvedCategory,
+      tag: cleanTag,
       note: String(note || '').trim(),
       date: date ? new Date(date) : new Date(),
+      entryType: resolvedEntryType,
       photoUrl,
       photoPublicId,
       createdBy: req.user._id,
     })
 
     auditLog('expense.created', {
-      message: 'Expense created',
+      message: isCredit ? 'Credit created' : 'Expense created',
       userId: req.user._id.toString(),
       expenseId: expense._id.toString(),
       amount: expense.amount,
       category: expense.category,
       tag: expense.tag || '',
+      entryType: resolvedEntryType,
       hasPhoto: Boolean(photoUrl),
     })
 
@@ -114,40 +154,56 @@ export const scanAndSaveExpense = async (req, res, next) => {
     )
 
     const knownTags = Array.from(
-      new Set(userExpenses.map((e) => e.tag).filter(Boolean))
+      new Set(
+        userExpenses
+          .map((e) => sanitizeTagAgainstCategory(e.tag, e.category))
+          .filter(Boolean)
+      )
     )
 
     const ai = getAiClient()
     const base64Image = req.file.buffer.toString('base64')
     const mimeType = req.file.mimetype || 'image/jpeg'
 
-    const aiResponse = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      config: {
-        responseMimeType: 'application/json',
-        systemInstruction: `You extract expense details from receipt/payment images.
+    // Run Gemini extraction and Cloudinary upload concurrently to cut wait time
+    const [aiResponse, uploaded] = await Promise.all([
+      withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          config: {
+            responseMimeType: 'application/json',
+            systemInstruction: `You extract expense details from receipt/payment images.
 Return ONLY valid JSON with keys:
 - "amount": number (total paid, > 0)
 - "category": string (pick the closest match from available categories if provided)
-- "tag": string (short lowercase tag like "recharge", "food", "trip", or reuse from existing user tags if fitting, or "" if unclear)
+- "tag": string (short lowercase tag like "recharge", "trip", or reuse from existing user tags if fitting; NEVER repeat the category name as the tag; "" if unclear)
 - "note": string (concise merchant/item summary, max 80 chars)`,
-      },
-      contents: [
-        {
-          inlineData: {
-            mimeType,
-            data: base64Image,
           },
-        },
-        `Available categories: ${
-          knownCategories.length
-            ? knownCategories.join(', ')
-            : 'Food, Transport, Shopping, Bills, Entertainment, Health, Personal, Snacks, Other'
-        }
+          contents: [
+            {
+              inlineData: {
+                mimeType,
+                data: base64Image,
+              },
+            },
+            `Available categories: ${
+              knownCategories.length
+                ? knownCategories.join(', ')
+                : 'Food, Transport, Shopping, Bills, Entertainment, Health, Personal, Snacks, Other'
+            }
 Existing user tags: ${knownTags.length ? knownTags.join(', ') : 'None yet'}
-Extract amount, best category, optional tag, and short note from this receipt.`,
-      ],
-    })
+Extract amount, best category, optional non-duplicate tag, and short note from this receipt.`,
+          ],
+        }),
+        45000,
+        'Gemini receipt analysis'
+      ),
+      withTimeout(
+        uploadBufferToCloudinary(req.file.buffer),
+        35000,
+        'Cloudinary upload'
+      ),
+    ])
 
     let parsed = {}
     try {
@@ -158,6 +214,9 @@ Extract amount, best category, optional tag, and short note from this receipt.`,
 
     const amount = Number(parsed.amount)
     if (Number.isNaN(amount) || amount <= 0) {
+      if (uploaded?.public_id) {
+        await cloudinary.uploader.destroy(uploaded.public_id).catch(() => {})
+      }
       return res.status(422).json({
         success: false,
         message: 'Could not read a valid total amount from the image.',
@@ -166,10 +225,8 @@ Extract amount, best category, optional tag, and short note from this receipt.`,
 
     const category =
       String(parsed.category || '').trim() || knownCategories[0] || 'Other'
-    const tag = String(parsed.tag || '').trim()
+    const tag = sanitizeTagAgainstCategory(parsed.tag, category)
     const note = String(parsed.note || '').trim()
-
-    const uploaded = await uploadBufferToCloudinary(req.file.buffer)
 
     const expense = await Expense.create({
       amount,
@@ -177,6 +234,7 @@ Extract amount, best category, optional tag, and short note from this receipt.`,
       tag,
       note,
       date: req.body?.date ? new Date(req.body.date) : new Date(),
+      entryType: 'expense',
       photoUrl: uploaded.secure_url,
       photoPublicId: uploaded.public_id,
       createdBy: req.user._id,
@@ -211,6 +269,10 @@ export const updateExpense = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Expense not found' })
     }
 
+    if (req.body.entryType !== undefined) {
+      expense.entryType = normalizeEntryType(req.body.entryType)
+    }
+
     if (req.body.amount !== undefined) {
       const numericAmount = Number(req.body.amount)
       if (Number.isNaN(numericAmount) || numericAmount <= 0) {
@@ -225,7 +287,10 @@ export const updateExpense = async (req, res, next) => {
       expense.category = String(req.body.category).trim()
     }
     if (req.body.tag !== undefined) {
-      expense.tag = String(req.body.tag).trim()
+      expense.tag =
+        expense.entryType === 'credit'
+          ? ''
+          : sanitizeTagAgainstCategory(req.body.tag, expense.category)
     }
     if (req.body.note !== undefined) {
       expense.note = String(req.body.note).trim()

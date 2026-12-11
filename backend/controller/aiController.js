@@ -44,7 +44,7 @@ export const askExpenseAssistant = async (req, res, next) => {
 
     const ai = getAiClient()
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       config: {
         systemInstruction: `You are the built-in AI Analysis assistant for this Expense Tracker app.
 

@@ -1,10 +1,9 @@
+import 'dotenv/config'
 import dns from 'node:dns'
-import dotenv from 'dotenv'
 import { connectDB } from './config/db.js'
 import app from './app.js'
 
 dns.setServers(['1.1.1.1', '8.8.8.8'])
-dotenv.config()
 
 const PORT = process.env.PORT || 5000
 

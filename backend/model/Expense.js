@@ -2,6 +2,12 @@ import mongoose from 'mongoose'
 
 const expenseSchema = new mongoose.Schema(
   {
+    entryType: {
+      type: String,
+      enum: ['expense', 'credit'],
+      default: 'expense',
+      index: true,
+    },
     amount: {
       type: Number,
       required: [true, 'Amount is required'],
@@ -16,6 +22,10 @@ const expenseSchema = new mongoose.Schema(
       type: String,
       default: '',
       trim: true,
+    },
+    tags: {
+      type: [String],
+      default: [],
     },
     note: {
       type: String,

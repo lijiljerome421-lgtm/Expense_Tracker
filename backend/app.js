@@ -8,12 +8,31 @@ import { logger } from './config/logger.js'
 
 const app = express()
 
+const normalizeOrigin = (url = '') => url.trim().replace(/\/+$/, '')
+
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:8080',
+  process.env.CLIENT_URL,
+  process.env.FRONTEND_URL,
+]
+  .map(normalizeOrigin)
+  .filter(Boolean)
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(normalizeOrigin(origin))) {
+        return callback(null, true)
+      }
+      const err = new Error(`Not allowed by CORS: ${origin}`)
+      err.statusCode = 403
+      return callback(err)
+    },
     credentials: true,
   })
 )
+
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 app.use(cookieParser())
