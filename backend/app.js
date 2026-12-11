@@ -13,16 +13,24 @@ const normalizeOrigin = (url = '') => url.trim().replace(/\/+$/, '')
 const allowedOrigins = [
   'http://localhost:5173',
   'http://localhost:8080',
+  'https://expense-tracker-jarvis-a633.vercel.app',
   process.env.CLIENT_URL,
   process.env.FRONTEND_URL,
 ]
   .map(normalizeOrigin)
   .filter(Boolean)
 
+const isVercelOrigin = (origin) =>
+  /^https:\/\/(?:[a-z0-9-]+\.)+vercel\.app$/i.test(normalizeOrigin(origin))
+
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(normalizeOrigin(origin))) {
+      if (
+        !origin ||
+        allowedOrigins.includes(normalizeOrigin(origin)) ||
+        isVercelOrigin(origin)
+      ) {
         return callback(null, true)
       }
       const err = new Error(`Not allowed by CORS: ${origin}`)
@@ -30,6 +38,8 @@ app.use(
       return callback(err)
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   })
 )
 

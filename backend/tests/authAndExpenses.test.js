@@ -26,6 +26,37 @@ afterAll(async () => {
   }
 })
 
+describe('CORS policy', () => {
+  const preflight = (origin) =>
+    request(app)
+      .options('/api/health')
+      .set('Origin', origin)
+      .set('Access-Control-Request-Method', 'PATCH')
+      .set('Access-Control-Request-Headers', 'Content-Type,Authorization')
+
+  test.each([
+    'https://expense-tracker-jarvis-a633.vercel.app',
+    'https://expense-tracker-git-feature-user.vercel.app',
+  ])('allows preflight requests from %s', async (origin) => {
+    const res = await preflight(origin)
+
+    expect(res.status).toBe(204)
+    expect(res.headers['access-control-allow-origin']).toBe(origin)
+    expect(res.headers['access-control-allow-credentials']).toBe('true')
+    expect(res.headers['access-control-allow-methods']).toBe(
+      'GET,POST,PUT,PATCH,DELETE,OPTIONS'
+    )
+    expect(res.headers['access-control-allow-headers']).toBe(
+      'Content-Type,Authorization'
+    )
+  })
+
+  test('rejects preflight requests from non-Vercel origins', async () => {
+    const res = await preflight('https://untrusted.example')
+    expect(res.status).toBe(403)
+  })
+})
+
 describe('Auth Routes (/api/users)', () => {
   test('POST /api/users/register creates a user and sets session cookie', async () => {
     const res = await agentA.post('/api/users/register').send({
