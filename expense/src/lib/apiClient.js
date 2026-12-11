@@ -1,6 +1,21 @@
 import axios from 'axios'
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+const FALLBACK_API_URL = 'https://expense-tracker-8du9.onrender.com'
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim()
+const BASE_URL = (() => {
+  if (!configuredApiUrl) return FALLBACK_API_URL
+
+  try {
+    const url = new URL(configuredApiUrl)
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return configuredApiUrl
+    }
+  } catch {
+    return FALLBACK_API_URL
+  }
+
+  return FALLBACK_API_URL
+})()
 const ALLOWED_ORIGIN = new URL(BASE_URL).origin
 
 export const apiClient = axios.create({
