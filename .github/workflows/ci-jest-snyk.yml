@@ -10,10 +10,6 @@ jobs:
   backend-ci:
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: backend
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,10 +21,12 @@ jobs:
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 
-      - name: Install dependencies
+      - name: Install backend dependencies
+        working-directory: backend
         run: npm ci
 
       - name: Run Jest tests
+        working-directory: backend
         env:
           NODE_ENV: test
           JWT_SECRET: test-jwt-secret-for-ci
@@ -40,4 +38,4 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         with:
-          args: --severity-threshold=high
+          args: --file=backend/package.json --severity-threshold=high
