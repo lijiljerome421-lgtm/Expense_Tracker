@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-const FALLBACK_API_URL = 'https://expense-tracker-8du9.onrender.com'
+const FALLBACK_API_URL = import.meta.env.PROD ? '' : 'http://localhost:5000'
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim()
 const BASE_URL = (() => {
   if (!configuredApiUrl) return FALLBACK_API_URL
@@ -16,7 +16,7 @@ const BASE_URL = (() => {
 
   return FALLBACK_API_URL
 })()
-const ALLOWED_ORIGIN = new URL(BASE_URL).origin
+const ALLOWED_ORIGIN = BASE_URL ? new URL(BASE_URL).origin : null
 
 export const apiClient = axios.create({
   baseURL: BASE_URL,
@@ -26,10 +26,11 @@ export const apiClient = axios.create({
 
 apiClient.interceptors.request.use((config) => {
   try {
-    const resolvedBase = config.baseURL || BASE_URL
+    const resolvedBase =
+      config.baseURL || BASE_URL || window.location.origin
     const targetUrl = new URL(config.url || '', resolvedBase)
 
-    if (targetUrl.origin !== ALLOWED_ORIGIN) {
+    if (targetUrl.origin !== (ALLOWED_ORIGIN || window.location.origin)) {
       return Promise.reject(
         new Error(`Blocked request to unallowed domain: ${targetUrl.origin}`)
       )

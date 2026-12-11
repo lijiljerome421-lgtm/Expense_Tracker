@@ -22,7 +22,11 @@ export const protect = async (req, res, next) => {
     const user = await User.findById(decoded.id).select('-password')
 
     if (!user) {
-      res.clearCookie('token', { httpOnly: true, sameSite: 'lax' })
+      res.clearCookie('token', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+      })
       return res.status(401).json({
         success: false,
         message: 'User no longer exists',
@@ -32,7 +36,11 @@ export const protect = async (req, res, next) => {
     req.user = user
     next()
   } catch (error) {
-    res.clearCookie('token', { httpOnly: true, sameSite: 'lax' })
+    res.clearCookie('token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+    })
     return res.status(401).json({
       success: false,
       message:
